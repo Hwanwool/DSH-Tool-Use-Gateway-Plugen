@@ -13,9 +13,9 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["lib", "scripts", "locale/*.json", "docs", "README.md", "cordis.patch.yml", "icon.svg", "test"],
+  "files": ["lib", "scripts", "locale/*.json", "README.md", "cordis.patch.yml", "icon.svg"],
   "license": "SEE LICENSE IN LICENSE",
   "engines": { "node": ">=22.5" },
-  "scripts": { "test": "node --test test/*.test.mjs", "policy:db": "node scripts/policy-db.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs", "policy:db": "node scripts/policy-db.mjs", "tools:db": "node scripts/install-tools-db.mjs" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }

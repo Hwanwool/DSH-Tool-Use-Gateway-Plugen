@@ -12,6 +12,18 @@
  *   node scripts/policy-db.mjs remove <id> --db <tools.db>
  *   node scripts/policy-db.mjs import --db <tools.db> --file <rules.json>
  *
+ * Captain Tool Guard allow-list (independent table in the same tools.db):
+ *   node scripts/policy-db.mjs captain-migrate --db <tools.db> [--backup-dir <dir>]
+ *   node scripts/policy-db.mjs captain-list --db <tools.db>
+ *   node scripts/policy-db.mjs captain-add --db <tools.db> --file <entry.json>
+ *   node scripts/policy-db.mjs captain-remove <tool> --db <tools.db>
+ *   node scripts/policy-db.mjs captain-import --db <tools.db> --file <tools.json>
+ *
+ * Captain entry JSON: { tool, ordinal?: integer, description?: string,
+ *                       metadata?: object }. captain-import accepts a string
+ * array, entry array or { tools: [...] } and replaces the full allow table;
+ * an empty list clears it. The runtime never runs these mutation commands.
+ *
  * Rule JSON: { id, level: "black"|"gray"|"allow", target: { ... }, reason,
  *              ordinal?: integer, code?: string|null }
  * import accepts a rule array or { rules: [...] } and replaces the full table.
@@ -24,6 +36,13 @@ import {
 } from "../lib/policy-db.mjs";
 import { POLICY_SCHEMA } from "../lib/policy-rules.mjs";
 import { GatewayError } from "../lib/errors.mjs";
+import {
+  CAPTAIN_GUARD_ALLOW_SCHEMA,
+  isCaptainAllowToolName,
+  migrateCaptainAllowDb,
+  listCaptainAllowTools,
+  mutateCaptainAllowDb,
+} from "../lib/captain-allow-db.mjs";
 
 const HELP = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("*/")[0].replace(/^#!.*\n\/\*\*?/, "").replace(/^ \* ?/gm, "").trim();
 
@@ -68,6 +87,30 @@ function ruleFields(obj, fallback = {}) {
 function insertRule(db, r, ordinal) {
   db.prepare("INSERT INTO policy_rules(id,level,target_json,ordinal,reason,code) VALUES(?,?,?,?,?,?)")
     .run(r.id, r.level, JSON.stringify(r.target), ordinal, r.reason, r.code);
+}
+function captainEntry(raw, index = 0) {
+  const obj = typeof raw === "string" ? { tool: raw } : raw;
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new GatewayError("CONFIG_INVALID", `允许清单第 ${index + 1} 项必须是工具名或对象`);
+  }
+  if (!isCaptainAllowToolName(obj.tool)) {
+    throw new GatewayError("CONFIG_INVALID", `允许清单第 ${index + 1} 项的 tool 非法`);
+  }
+  const description = obj.description === undefined ? "" : obj.description;
+  if (typeof description !== "string") throw new GatewayError("CONFIG_INVALID", `允许清单 ${obj.tool} 的 description 必须是字符串`);
+  const metadata = obj.metadata === undefined ? {} : obj.metadata;
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    throw new GatewayError("CONFIG_INVALID", `允许清单 ${obj.tool} 的 metadata 必须是对象`);
+  }
+  if (obj.ordinal !== undefined && (!Number.isSafeInteger(obj.ordinal) || obj.ordinal < 0)) {
+    throw new GatewayError("CONFIG_INVALID", `允许清单 ${obj.tool} 的 ordinal 必须是非负安全整数`);
+  }
+  return {
+    tool: obj.tool,
+    description,
+    metadata,
+    ...(obj.ordinal === undefined ? {} : { ordinal: obj.ordinal }),
+  };
 }
 function main(argv) {
   const opts = parseArgs(argv);
@@ -126,8 +169,53 @@ function main(argv) {
       });
       return { action: "import", beforeCount: oldCount, afterCount: list.length };
     }, { backup: true });
+  } else if (cmd === "captain-migrate") {
+    result = migrateCaptainAllowDb(db, { backupDir: opts.backupDir ? path.resolve(opts.backupDir) : undefined });
+  } else if (cmd === "captain-list") {
+    result = { db, ...listCaptainAllowTools(db) };
+  } else if (cmd === "captain-add") {
+    const raw = readJson(opts.file);
+    if (Array.isArray(raw)) throw new GatewayError("INVALID_ARGS", "captain-add 只接收单个条目；多条请用 captain-import（整表替换）");
+    const entry = captainEntry(raw);
+    result = mutateCaptainAllowDb(db, (dbh) => {
+      const ordinal = entry.ordinal ?? dbh.prepare(
+        "SELECT COALESCE(MAX(ordinal),0)+10 AS next FROM captain_guard_allow_tools",
+      ).get().next;
+      dbh.prepare(
+        "INSERT INTO captain_guard_allow_tools(tool,ordinal,description,metadata_json) VALUES(?,?,?,?)",
+      ).run(entry.tool, ordinal, entry.description, JSON.stringify(entry.metadata));
+      return { action: "add", tool: entry.tool, ordinal };
+    }, { backup: true, backupDir: opts.backupDir ? path.resolve(opts.backupDir) : undefined });
+  } else if (cmd === "captain-remove") {
+    const tool = opts.positional[1];
+    if (!tool) throw new GatewayError("INVALID_ARGS", "captain-remove 需要位置参数 <tool>");
+    if (!isCaptainAllowToolName(tool)) throw new GatewayError("INVALID_ARGS", `非法工具名：${tool}`);
+    result = mutateCaptainAllowDb(db, (dbh) => {
+      const info = dbh.prepare("DELETE FROM captain_guard_allow_tools WHERE tool=?").run(tool);
+      if (!info.changes) throw new GatewayError("REQUEST_NOT_FOUND", `允许清单中不存在：${tool}`);
+      return { action: "remove", tool };
+    }, { backup: true, backupDir: opts.backupDir ? path.resolve(opts.backupDir) : undefined });
+  } else if (cmd === "captain-import") {
+    const raw = readJson(opts.file);
+    const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tools) ? raw.tools : null;
+    if (!list) throw new GatewayError("INVALID_ARGS", "captain-import 文件必须是工具名/条目数组或 { tools: [...] }");
+    const entries = list.map((rawEntry, index) => captainEntry(rawEntry, index));
+    result = mutateCaptainAllowDb(db, (dbh) => {
+      const oldCount = dbh.prepare("SELECT COUNT(*) AS n FROM captain_guard_allow_tools").get().n;
+      dbh.exec("DELETE FROM captain_guard_allow_tools");
+      const insert = dbh.prepare(
+        "INSERT INTO captain_guard_allow_tools(tool,ordinal,description,metadata_json) VALUES(?,?,?,?)",
+      );
+      entries.forEach((entry, index) => {
+        insert.run(entry.tool, entry.ordinal ?? (index + 1) * 10, entry.description, JSON.stringify(entry.metadata));
+      });
+      return { action: "import", beforeCount: oldCount, afterCount: entries.length };
+    }, { backup: true, backupDir: opts.backupDir ? path.resolve(opts.backupDir) : undefined });
   } else throw new GatewayError("INVALID_ARGS", `未知子命令：${cmd}`);
-  process.stdout.write(JSON.stringify({ schema: POLICY_SCHEMA, dbSchemaVersion: POLICY_DB_SCHEMA_VERSION, ...result }, null, 2) + "\n");
+  const header = cmd.startsWith("captain-")
+    ? { schema: CAPTAIN_GUARD_ALLOW_SCHEMA }
+    : { schema: POLICY_SCHEMA, dbSchemaVersion: POLICY_DB_SCHEMA_VERSION };
+  process.stdout.write(JSON.stringify({ ...header, ...result }, null, 2) + "\n");
 }
 
 try { main(process.argv.slice(2)); }

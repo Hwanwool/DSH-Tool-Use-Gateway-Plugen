@@ -4,20 +4,24 @@
 
 本项目采用 **MIT + No Capture License (MITNC-1.1)**，SPDX 标识符为 `LicenseRef-MITNC-1.1`，完整条款见 [LICENSE](LICENSE)。许可证原文及说明来源：[the-shop/mitnc](https://github.com/the-shop/mitnc)。该许可证属于 **Source-Available**，带有额外的使用范围限制，**不是 OSI 认可的开源许可证**（Not OSI Open Source）。本段仅为简要标识，不构成法律意见；具体权利与义务以 [LICENSE](LICENSE) 原文为准。
 
-自包含的 DSH Host bundle：把已登记外部程序和下载收口到唯一模型工具 `external_tool`，并对绕过网关的 Host 工具调用执行声明式三档策略。**当前 workspace 规格为 v1.5.1（t12 的 Host 级 Captain Tool Guard + t16 状态告警小修；v1.4.1 的 CLI/DSH 三档、DSH 灰名单 pending/一次性许可、status lossless、管理员 DB 真源与 v1.1 `run_code` 无条件拒绝保持不变）**。Captain Tool Guard 的 6 项测试已写入源码（共 34 项）；作者会话受旧冻结限制未执行测试或重载，需由未冻结验证员实跑并回填 `docs/TEST-EVIDENCE.md` §11。
+自包含的 DSH Host bundle：把已登记外部程序和下载收口到唯一模型工具 `external_tool`，并对绕过网关的 Host 工具调用执行声明式三档策略。当前版本为 v1.6：队长允许清单由本机 `tools.db` 的独立表提供，并保留 Host 级 Captain Tool Guard、三档策略、DSH 灰名单 pending/一次性许可、管理员数据库真源与 `run_code` 无条件拒绝。
 
-> 交付仅包含可安装 bundle、离线测试与文档。实现者不安装/启用/卸载插件，不修改 `~/.dsh`、`AGENTS.md` 或 exe-path skill，不执行真实 FDM 下载。当前运行实例是否加载本次代码由集成者/验证者核对；会话的加载状态不得由作者假设，v1.5 仍需由未冻结验证员实跑验证。
+本仓库包含插件运行源码、离线测试源码、管理员迁移脚本与种子 SQL，不包含工具登记库二进制或用户本机配置。安装、迁移与回滚见下文；运行时只读取本机配置的 exe-path 登记库，不读取仓库或安装包内的副本。
 
-规格与变更：[docs/SPEC.md](docs/SPEC.md)（§9 为 v1.5，覆盖 §7/§8 的历史描述）、[docs/FIX-NOTES.md](docs/FIX-NOTES.md)、[docs/TEST-EVIDENCE.md](docs/TEST-EVIDENCE.md)。
-
-## Captain Tool Guard（v1.5，t12）
+## Captain Tool Guard（v1.5 基础，v1.6 数据库允许清单）
 
 Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最前端执行的队长角色闸门，早于网关的策略、pending、许可、去重与审计路径。它约束的是 **AgentTeams 队长会话本身直接调用工具**，不约束队员；子代理的既有外部工具网关策略与冻结机制不变。
 
 - **只读判定**：扫描当前工作区及 Agent 会话 `header.cwd` 下 `.agent-teams/<team>/team.json`；跳过隐藏目录和 `archive`。缺少 `phase`（且无 `stage`）时按 `running`；`staged`、`running`、`paused`、`pausing`、`resuming`、`partial`、`halted`、`escalated` 均为受约束活跃态；`archived` 静默视为非活跃。其它未知字符串或非字符串 `phase`/`stage` 仍按宽松 v1 **fail-open 不约束**，但会以 `CAPTAIN_GUARD_STATE_INVALID` 经宿主 `logger.warn` 告警并写入内存告警记录，同一文件在 guard 实例生命周期内去重一次，不写原始字段值/参数；告警抛出也不改变 fail-open。坏 JSON、缺 `captainSessionId`、坏 `members` 只告警并隔离该文件，不连坐其它会话。已知工作区在 `start()` 同步装载以覆盖首批调用；之后通过 `fs.watch`（递归不可用时退回单层）与 unref 的轮询异步刷新，新增/移除/归档团队、及后续出现在 `agents.list()` 中的 cwd 会被发现。实时内存快照的读取不进行磁盘 I/O。
 - **角色优先级**：先看会话是否出现在活跃团队的 `members[].id`；成员（即使状态为 removed）及其子代理/顶层 fork 一律豁免。否则，若会话是活跃团队的 `captainSessionId`，或是其顶层 fork/更深顶层 fork（父链包含 captain 且不含成员），则受约束；captain 直接派生的 `origin:"subagent"` 子代理与其他顶层会话豁免。成员身份优先于同会话的 captain 身份。多个活跃团队命中时以排序后的首个 `teamId` 为主，并返回全部 `teamIds`。
-- **允许清单（18 个精确名）**：全部 14 个 AgentTeams 工具 `agent_teams_{create,approve,edit_plan,add_member,remove_member,create_task,reassign_task,claim_task,update_task,amend_task,send_message,status,resume,delete}`，加上 `ask_user_question`、`present`、`todo_write`、`skill`。`captainGuard.allowTools` 仅可追加精确工具名；不按前缀通配、不检查参数内容（放行插件的内部行为由其自身负责）。**其余一切工具**（包括 `read`/`read_image`/`write`/`edit`/`apply_patch`/`glob`/`grep`、`pwsh`、`run_code`、`external_tool`、`web_search`、`job_*`、`cua*`、未知工具和空工具名）均由 Host guard 直接拒绝，返回普通拒绝码 `CAPTAIN_TOOL_DENIED`（`guard` 为 `{reason, info:{code}}`，`pre-execute` 为 `{kind:"deny", reason, info:{code}}`），**没有 requestId、不是 pending、不进入外部工具网关审计、不执行原工具**；子代理/成员不受此闸门影响，仍由既有网关规则处理。
+- **允许清单（数据库真源，19 项初始种子）**：本机 exe-path `tools.db` 的独立表 `captain_guard_allow_tools` 是**唯一运行时授权来源**。初始种子 19 项＝全部 14 个 AgentTeams 工具 `agent_teams_{create,approve,edit_plan,add_member,remove_member,create_task,reassign_task,claim_task,update_task,amend_task,send_message,status,resume,delete}` + `ask_user_question`、`present`、`todo_write`、`skill` + 用户确认的 `external_tool`。运行时只接受与完整工具名**精确相等**的数据库行；不做前缀通配、不检查参数内容。**表缺失、损坏或不可读时初始授权集为空（fail-closed，连协调工具也拒绝）；一次成功读取后若后续只读刷新失败，保留 last-known-good 并去重告警**。`captainGuard.allowTools` 仅是旧 profile 字段：运行时忽略（不追加、不 seed、不回退代码默认），非空时记录去重告警 `CAPTAIN_GUARD_PROFILE_ALLOWLIST_IGNORED`。**除数据库当前行之外的一切工具**（包括 `read`/`read_image`/`write`/`edit`/`apply_patch`/`glob`/`grep`、`pwsh`、`run_code`、`web_search`、`job_*`、`cua*`、未知工具和空工具名）均由 Host guard 直接拒绝，返回普通拒绝码 `CAPTAIN_TOOL_DENIED`（`guard` 为 `{reason, info:{code}}`，`pre-execute` 为 `{kind:"deny", reason, info:{code}}`），**没有 requestId、不是 pending、不进入外部工具网关审计、不执行原工具**；子代理/成员不受此闸门影响，仍由既有网关规则处理。
 - **日志与失败处理**：`captainGuard.logEnabled` 默认 true，每次拒绝追加一行 JSONL 至 `captainGuard.logPath`（默认 `stateDir/captain-guard.jsonl`），字段仅 `time`、`policyVersion:"captain-tool-guard-v1"`、`type:"captain-guard-denied"`、`sessionId`、`agentId`、`teamId`、`teamIds`、`tool`、`code:"CAPTAIN_TOOL_DENIED"`、机器 `reason:"captain_tool_forbidden"`；不写参数、原始结果或整段用户提示词。日志写失败只产生去重告警 `CAPTAIN_GUARD_LOG_FAILED`，拒绝保持不变，绝不因审计不可用而放行。语义是 DSH 模型工具层角色闸门，不是 OS 沙箱：被允许的 AgentTeams 工具内部副作用、已启动进程、用户手工操作和其它插件内部执行不在撤销范围。
+- **数据库口径与热更新（v1.6）**：允许清单使用 `tools.db` 的同库独立表 `captain_guard_allow_tools(tool TEXT PRIMARY KEY, ordinal INTEGER NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', metadata_json TEXT NOT NULL DEFAULT '{}')`，schema 标识 `external-tool-gateway/captain-guard-allow-tools-v1`；整表按工具名、非负安全整数 ordinal 唯一、description 字符串、metadata JSON 对象严格校验，非法即 `CONFIG_INVALID`。**取消 allowTools 的 fs.watch/轮询缓存**：Team 活跃快照仍由原有 watcher/poller 刷新，但队长守卫只在确认活跃队长且准备判定工具时，用独立只读 SQLite 连接（`busy_timeout=25ms`，用完即关）同步读取整表；没有允许清单的 timer、watch 或跨调用缓存。管理员事务提交后下一次调用生效，删除行（含 `external_tool`）立即拒绝，清空表得到空授权集（不回退 seed）。读取失败时首次空集拒绝并告警 `CAPTAIN_GUARD_ALLOWLIST_UNAVAILABLE`（reason `DB_MISSING`/`TABLE_MISSING`/`DB_PATH_INVALID`/`BUSY`/`SQLITE`…），已有成功快照后保留 last-good 并去重 `CAPTAIN_GUARD_ALLOWLIST_REFRESH_FAILED`；每次调用必尝试重读，修复后无需重载。
+
+### 队长允许清单迁移/维护（仅管理员显式执行，模型侧不执行）
+
+- **按表存在性，不比较不覆盖**：`captain-migrate` 对 `captain_guard_allow_tools` **只看这张表是否存在**。存在同名表（无论只有少量行、为空、内容更旧/更全）就只做严格只读校验并 no-op：**不 seed、不补行、不合并、不重写、不做备份**；表缺失才先用 `VACUUM INTO` 生成迁移前备份，再在 `BEGIN IMMEDIATE` 事务内 `CREATE TABLE IF NOT EXISTS` 建表、写入 19 项种子并在提交前校验；建表/seed/校验失败则回滚并使命令失败（备份失败不迁移）。合法的 `captain_guard_allow_tools` 表在管理员 `captain-remove` 删除某些行后再 `captain-migrate` 仍不回填。新库/尚无该表的库由各独立迁移分别建表+seed（策略表 `policy-rules` 仍由 `migrate` 按原 v1.4 成对完整性规则迁移，不变更本表语义）。
+- **必须显式给 `--db <绝对 tools.db>`**；CLI 不自动猜测/创建/改写真实库。`scripts/policy-db.mjs` 新增 `captain-migrate`、`captain-list`、`captain-add --file`、`captain-remove <tool>`、`captain-import --file`；add/remove/import 均在写前备份、事务内整表复核、非法即回滚。`captain-import` 接受工具名数组、条目数组或 `{tools:[...]}`，**整表替换**且空数组清空为合法空授权表；默认不改动真实库，操作前必须展示方案并取得用户明确确认。
 
 ## 三档策略（v1.4）
 
@@ -48,7 +52,8 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 
 - `package.json` / `cordis.patch.yml`：Host 插件入口 `lib/index.mjs`、locale、SVG 图标；零 npm 运行时依赖，Node ≥ 22.5（`node:sqlite`）。
 - `lib/index.mjs`：Cordis `apply`、注册 `external_tool`、`tools.guard` 与 `tools/pre-execute`；DSH gray 只经 `handleDshGray` + 单次 handoff 放行，黑名单直接 deny，正常工具 `next()`；disposer 清理。
-- `lib/captain-guard.mjs`（v1.5）：`CaptainToolGuard`、活跃团队只读快照/监视、成员优先与顶层 fork 血缘判定、机器码拒绝、无参数拒绝日志、幂等 disposer；`lib/index.mjs` 将其置于两个 callback 顶部，`guardEnabled:false` 不会关闭队长守卫，必须单独设 `captainGuard.enabled:false`。
+- `lib/captain-guard.mjs`（v1.5/v1.6）：`CaptainToolGuard`、活跃团队只读快照/监视、成员优先与顶层 fork 血缘判定、按需只读查询允许清单 DB、机器码拒绝、无参数拒绝日志、幂等 disposer；`lib/index.mjs` 将其置于两个 callback 顶部并传入 `config.registryPath`，`guardEnabled:false` 不会关闭队长守卫，必须单独设 `captainGuard.enabled:false`。
+- `lib/captain-allow-db.mjs`（v1.6）：`captain_guard_allow_tools` 的 19 项种子、只读加载/全表校验、存在性判断的备份式迁移、事务维护 API 与元数据/dedupe 原因码；运行时只读，任何写入只经管理员 CLI。
 - `lib/policy-rules.mjs`：`DEFAULT_POLICY_TABLE`、`compilePolicyTable`、`evaluatePolicy`、`cliExecutableNames` 与 v1.4 种子分类；`lib/policy-db.mjs` / `scripts/policy-db.mjs`：SQLite 策略表只读加载、显式迁移/管理员备份事务 CLI；`lib/policy.mjs` 为 guard 分类入口。
 - `lib/config.mjs`：严格配置解析；活动 `policyTable` 从 exe-path `tools.db` 读取（只读、缺表即 `CONFIG_INVALID`）；**v1.4 已移除 `extraPolicyRules`，该键作为未知配置项 `CONFIG_INVALID`，策略由 DB 管理**；`allowedExtraTools`/`deniedExtraTools` 仅编译为 DSH 的精确额外 allow/black 规则，黑名单不可覆盖。
 - `lib/template.mjs`、`lib/registry.mjs`、`lib/planner.mjs`：严格占位符、只读 SQLite 登记库、范例/显式 argv 规划；灰名单 CLI pending，黑名单 CLI 直接 `POLICY_DENIED`/`EXTERNAL_TOOL_REQUIRED` 无 pending，默认放行自动执行；GUI 永远确认。
@@ -78,24 +83,38 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 | `captainGuard.logEnabled` | `true` | 写拒绝 JSONL；写失败只告警不放松拒绝 |
 | `captainGuard.stateDir` | `".agent-teams"` | 相对 cwd 的团队状态目录名（或绝对本地路径）；只读取，不写入团队状态 |
 | `captainGuard.logPath` | `stateDir/captain-guard.jsonl` | 可设绝对/相对本地路径（相对 `baseDir`），拒绝 `\0`/设备路径 |
-| `captainGuard.allowTools` | `[]` | 在默认 18 项上追加精确允许的工具名；不按前缀通配，无参数检查 |
+| `captainGuard.allowTools` | `[]` | **已废弃的旧 profile 字段，仅保留解析兼容**：v1.6 起运行时忽略并去重告警 `CAPTAIN_GUARD_PROFILE_ALLOWLIST_IGNORED`，不追加、不 seed、不回退；授权唯一来源为 `tools.db` 的 `captain_guard_allow_tools` 表 |
 
-策略表调整由管理员离线/显式编辑 `tools.db`，模型侧 guard 不放行外部 shell 或直接 DB 写入。CLI 脚本 `node scripts/policy-db.mjs --help` 支持 `migrate`（仅显式；先备份）、`list`、`add`、`update`、`remove`、`import`（事务替换、校验失败回滚）。迁移/备份/回滚须先展示方案并获用户明确确认；不要用模型外部工具网关的 `supplement` 改策略表。若改坏表，加载 fail-closed，管理员用迁移备份恢复。
+策略表与队长允许清单的调整由管理员离线/显式操作 `tools.db`，模型侧 guard 不放行外部 shell 或直接 DB 写入。CLI 脚本 `node scripts/policy-db.mjs --help` 支持策略 `migrate`（仅显式；先备份）、`list`、`add`、`update`、`remove`、`import`（事务替换、校验失败回滚），以及队长允许清单 `captain-migrate`（表存在即校验 no-op，缺失才备份建表+19 项 seed）、`captain-list`、`captain-add`、`captain-remove`、`captain-import`。迁移/备份/回滚须先展示方案并获用户明确确认；不要用模型外部工具网关的 `supplement` 改策略表或允许清单。若改坏表，加载 fail-closed；允许清单由迁移/维护前置备份恢复，策略表仍用迁移备份恢复。
 
 ## 审计摘要
 
 `stateDir/audit/audit-YYYY-MM-DD.jsonl` 追加 JSONL（`schema:"external-tool-gateway/audit-v1"`），同步 fsync；关键写失败 fail-closed。事件含 `request.created`、`decision.approved`/`decision.rejected`/`decision.supplement`、`execution.started`/`execution.finished`、`auto.finished`、`guard.denied`、`policy.denied`、`resolve.denied`、`caller.frozen`、`notification.*`，以及 v1.4 DSH 专用 `dsh.request.created`、`dsh.request.duplicate`、`dsh.permit.issued`/`consumed`/`expired`、`dsh.caller.frozen`。DSH pending/审计只记录 `argSummary:{count,sha256}`（参数规范化摘要），不保存原始参数/命令/代码/凭据；CLI 执行审计按既有计划字段记录。host 侧实时审计使用构造时的真实 `auditDir`。
 
-## 安装/重载、验证与回滚（集成者执行，本实现未执行）
+## 安装、数据库迁移与回滚
 
-1. 先展示方案获用户确认；本包在桌面 profile 中为 workspace link。修改 workspace 后不会自动热重载：由用户从 DSH 桌面 UI 停用再启用/重装该 bundle 或重启应用以加载新代码；模型侧不在本次任务中修改 profile、不调用 `plugin_manager` 变更、不重启。
-2. 由未冻结验证员运行离线测试：`npm test --prefix external-tool-gateway`（或经 `external_tool` 用已登记 node 显式 argv；本轮静态共 **34** 项＝旧 28 项 + `test/captain-guard.test.mjs` 6 项，见 `docs/TEST-EVIDENCE.md` §11）；使用临时登记库、临时 stateDir/audit、本地 Node stub CLI 与临时团队目录，不联网、不实际操作 FDM。测试使用 `test/helpers.mjs` 的临时策略 DB 迁移，不触碰真实 `~/.dsh` 数据。
-3. 真实运行实例验收由新验证员覆盖：策略表真实加载/拒绝、CLI 三档与显式 argv、DSH `cua_run_code`/`job_kill`/`plugin_manager` 变更/未知工具首次 pending、主对话 status/resolve、子代理冻结/上报/仅主批准、相同重试一次成功、二次/改参/换人/过期重新 pending、reject 无许可，以及 `pwsh`/`bash`/`run_code`/curl 等黑名单无 pending。
-4. 回滚：优先用户确认后从插件管理器禁用/移除 bundle，核实 `external_tool` 与 guard 均不再生效；保留 state/审计/策略备份。若新策略表需要回退，由管理员经确认用迁移备份恢复；不得自动覆盖登记库后续用户改动。
+运行依赖 Node ≥ 22.5（`node:sqlite`）与 DSH；插件本身零 npm 运行时依赖。发布包只含运行源码、管理员脚本/种子 SQL、元数据与许可证，不包含 `.db` 二进制、内部测试或内部流程文档。数据库迁移是管理员经用户确认后手动执行的离线操作，不由模型调用，也不会自动重载插件。
+
+### 安装清单
+
+1. **准备本机登记库。** 确认 `exe-path` 登记库已初始化，并已备份目标文件。默认运行路径为 `~/.dsh/skills/exe-path/tools.db`（Windows 通常在 `C:\Users\<用户名>\.dsh\skills\exe-path\tools.db`，也可由插件配置 `registryPath` 指定）；它必须有 `tools`、`examples`、`locations`。运行时只读取这个本机数据库，不读取仓库、解压目录或安装包内的任何副本；仓库不提供也不修改登记库二进制。
+2. **先迁移策略表。** `node scripts/policy-db.mjs migrate --db <绝对 tools.db 路径>`：仅在需要时创建 `policy_meta`/`policy_rules` 并写入 v1.4 策略种子；运行时依赖它们，缺失会 fail-closed。
+3. **按表补齐 v1.6 新表。** `node scripts/install-tools-db.mjs --db <绝对 tools.db 路径> [--backup-dir <绝对备份目录>]`。脚本先要求上述登记表和策略表已存在，再分别判断 `captain_guard_allow_tools` 与 `network_locations`：**已存在的表不动**（不比较、不补行、不合并、不覆盖、不重建、不因该表备份）；**只有缺失的表才建表并写种子**。所有缺表操作先以 `VACUUM INTO` 生成一致备份（默认在数据库旁，可用 `--backup-dir`），再在同一个 `BEGIN IMMEDIATE` 事务中执行；任一步失败回滚并使命令失败。全部表已存在时不写库、不再备份，仅报告原表行数。脚本不回显也不运行登记记录里的命令文本。
+   - `scripts/sql/captain_guard_allow_tools.sql`：v1.6 的 19 项初始允许清单（14 个 AgentTeams 工具 + `ask_user_question`、`present`、`todo_write`、`skill` + 用户确认的 `external_tool`）。空表是合法的空授权集；管理员后续删行后重跑脚本也不会回填。日常维护仍可用 `scripts/policy-db.mjs` 的 `captain-*` 命令。
+   - `scripts/sql/network_locations.sql`：`network_locations` 表与 `mitnc-license` 登记（MITNC-1.1 许可证来源、别名、用途及只作参考文本保存的用法原文）。用法原文不是安装程序执行的命令。
+   - 两个 SQL 文件由 `install-tools-db.mjs` 读取并包裹在事务内；不要手工把种子 SQL 直接灌入已有表，那可能触发主键冲突或违背“已有表不动”的语义。
+4. **安装并加载 bundle。** 通过 DSH 的插件管理界面/官方插件管理工具，从本包目录安装或更新并启用 `dsh-external-tool-gateway`。管理员修改 bundles 后按界面提示重启或重新加载应用；旧运行实例不会因为文件改变而自动采用新代码。
+5. **核对。** 检查脚本 JSON 的 `created`/`existing`/`backup` 与 `integrityCheck:"ok"`；可用 `node scripts/policy-db.mjs list --db <绝对路径>`、`captain-list --db <绝对路径>` 复核策略/允许清单。仓库检出中的离线测试为 `npm test`（发布包不含 `test/` 与内部文档）；测试只用临时目录/临时数据库；真实数据库迁移后仍应以只读检查和目标库备份为准。
+
+### 回滚
+
+- 用户确认后从插件管理器禁用或移除 bundle，并重新加载应用，核实 `external_tool` 与 guard 均不再生效；保留 `stateDir` 的请求、审计和备份，不要未经确认删除用户数据。
+- `install-tools-db.mjs` 仅在实际建表前生成 `<db>.pre-gateway-tables-<UTC时间>-<pid>-<随机>.bak.sqlite`；需要撤销本次新增表时，由管理员确认后恢复该迁移前快照。若迁移后登记库又有其它用户改动，应合并处理而不是盲目覆盖。`policy-db.mjs` 的 `*.pre-policy-*.bak.sqlite` 与 `captain-*` 维护生成的备份分别用于对应迁移/维护回滚。
+- 已有 `captain_guard_allow_tools` 或 `network_locations` 时脚本没有任何写入，也无需回滚。管理员删除/清空授权行会在下一次队长判定立即生效，不会回退到 profile 或代码默认值。
 
 ## 已知边界与遗留风险
 
-- 全量测试/真实运行实例复验由未冻结验证员执行；作者未自行运行测试或重载；在拿到真实通过记录前不得宣称 v1.5/v1.4.1 已验收生效。队长守卫的团队活跃态依赖 `team.json` 的文件监视与短轮询：从写入/归档到内存快照释放存在短暂最终一致窗口（非零窗口内刚归档队长可能仍被拒绝，fail-closed；更长窗口依赖事件/轮询时延）；首次调用前只保证已知 cwd 的同步快照，不走文件 I/O。队长守卫只识别 AgentTeams 团队状态中记录的 captain 与成员；独立使用 `subagent_fork` 而非 AgentTeams、或非标准目录/被破坏的 team.json 不在约束范围。允许的 AgentTeams 工具不做参数内容审查；`captainGuard.allowTools` 不应加入执行型工具，否则会按管理员配置放行队长使用它们。
+- 队长守卫的团队活跃态依赖 `team.json` 的文件监视与短轮询：从写入/归档到内存快照释放存在短暂最终一致窗口（非零窗口内刚归档队长可能仍被拒绝，fail-closed；更长窗口依赖事件/轮询时延）；首次调用前只保证已知 cwd 的同步快照，不走文件 I/O。**允许清单没有缓存/额外轮询**：每次确认活跃队长后同步只读 SQLite；`busy_timeout` 只有 25ms，若管理员写入长时间持锁则该次读取失败并保留 last-good（首次失败则空集拒绝），解锁后的下一次调用恢复当前 DB 状态。队长守卫只识别 AgentTeams 团队状态中记录的 captain 与成员；独立使用 `subagent_fork` 而非 AgentTeams、或非标准目录/被破坏的 team.json 不在约束范围。**允许清单是管理员数据库配置，不再是 profile 配置**：向 DB 加入 `read`/`write`/`pwsh` 等执行型或宽泛工具会显式扩大队长权限；运行时只读、不验证工具是否真实存在或安全，管理员应只加入确需的精确名，操作前展示方案并获用户确认。旧 profile `captainGuard.allowTools` 在 v1.6 不再扩权。
 - 网关不是 OS 沙箱。DSH 许可仅一次性、限时、限原调用者与精确规范化参数地放行宿主工具；批准后被放行工具内部的文件、网络、进程副作用由宿主/工具自身负责，网关无法撤销。CLI 批准后同理。
 - 灰名单是规则路由，不是语义完备的审计：参数 token/正则匹配可能误报或漏报（例如 `git -C repo push` 会因含 `push` 触发确认；命令内部别名/脚本行为不受参数规则约束）。纯显式参数不会经过 shell 解释。规则表可由管理员显式调整；高影响调用须阅读精确参数后请用户确认。
 - 取消 `run_code` 纯计算与 `pwsh`/`bash` 安全内建是已确认的可用性代价；未知 DSH/MCP 灰名单会请用户确认，长期可通过管理员精确白名单规则放行安全只读工具。
