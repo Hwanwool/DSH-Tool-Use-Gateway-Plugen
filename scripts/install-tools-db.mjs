@@ -18,7 +18,7 @@ const REQUIRED_TABLES = Object.freeze([
   "policy_rules",
 ]);
 const TARGETS = Object.freeze([
-  { table: "captain_guard_allow_tools", file: "captain_guard_allow_tools.sql", expectedRows: 19 },
+  { table: "captain_guard_allow_tools", file: "captain_guard_allow_tools.sql", expectedRows: 20 },
   { table: "network_locations", file: "network_locations.sql", expectedRows: 1 },
 ]);
 const OUTPUT_SCHEMA = "external-tool-gateway/install-tools-db-v1";
@@ -126,6 +126,8 @@ export function installGatewayTables(dbPath, { backupDir = undefined, now = () =
         if (target.table === "captain_guard_allow_tools") {
           const external = db.prepare("SELECT ordinal, description, metadata_json FROM captain_guard_allow_tools WHERE tool = 'external_tool'").get();
           check(external?.ordinal === 190 && external.metadata_json === "{}", "captain_guard_allow_tools 种子缺少有效的 external_tool 条目");
+          const compress = db.prepare("SELECT ordinal, description, metadata_json FROM captain_guard_allow_tools WHERE tool = 'compress'").get();
+          check(compress?.ordinal === 200 && compress.description === "Context compression (model self-maintenance)" && compress.metadata_json === "{}", "captain_guard_allow_tools 种子缺少有效的 compress 条目");
         }
         if (target.table === "network_locations") {
           const network = db.prepare("SELECT name, url, purpose, usage FROM network_locations WHERE name = 'mitnc-license'").get();

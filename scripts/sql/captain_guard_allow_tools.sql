@@ -1,4 +1,4 @@
--- DSH external-tool gateway: initial captain_guard_allow_tools seed (v1.6 / t21).
+-- DSH external-tool gateway: initial captain_guard_allow_tools seed (20 rows; includes compress).
 -- Run ONLY when this table is absent. install-tools-db.mjs enforces table-level
 -- existence, wraps this file in a transaction, and never seeds an existing table.
 CREATE TABLE captain_guard_allow_tools (
@@ -26,4 +26,5 @@ INSERT INTO captain_guard_allow_tools (tool, ordinal, description, metadata_json
   ('present', 160, 'Present deliverables', '{}'),
   ('todo_write', 170, 'Update task checklist', '{}'),
   ('skill', 180, 'Load a skill', '{}'),
-  ('external_tool', 190, 'Query/run the registered external tool gateway (user-approved)', '{}');
+  ('external_tool', 190, 'Query/run the registered external tool gateway (user-approved)', '{}'),
+  ('compress', 200, 'Context compression (model self-maintenance)', '{}');
