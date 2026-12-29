@@ -4,7 +4,7 @@
 
 本项目采用 **MIT + No Capture License (MITNC-1.1)**，SPDX 标识符为 `LicenseRef-MITNC-1.1`，完整条款见 [LICENSE](LICENSE)。许可证原文及说明来源：[the-shop/mitnc](https://github.com/the-shop/mitnc)。该许可证属于 **Source-Available**，带有额外的使用范围限制，**不是 OSI 认可的开源许可证**（Not OSI Open Source）。本段仅为简要标识，不构成法律意见；具体权利与义务以 [LICENSE](LICENSE) 原文为准。
 
-自包含的 DSH Host bundle：把已登记外部程序和下载收口到唯一模型工具 `external_tool`，并对绕过网关的 Host 工具调用执行声明式三档策略。当前版本为 v1.6：队长允许清单由本机 `tools.db` 的独立表提供，并保留 Host 级 Captain Tool Guard、三档策略、DSH 灰名单 pending/一次性许可、管理员数据库真源与 `run_code` 无条件拒绝。
+自包含的 DSH Host bundle：把已登记外部程序和下载收口到唯一模型工具 `external_tool`，并对绕过网关的 Host 工具调用执行声明式三档策略。当前版本为 **v1.7.1（v1.7 + t30 脱敏热修）**：在 v1.6 数据库队长允许清单、Host 级 Captain Tool Guard、三档策略、DSH 灰名单 pending/一次性许可、管理员数据库真源与 `run_code` 无条件拒绝之上，补齐待确认通知的人话摘要、影响与批准语义、脱敏命令预览和动态 JSON fence，并修复内嵌在普通 `--flag=value`、URL、查询参数或凭据头中的敏感值未脱敏的问题。
 
 本仓库包含插件运行源码、离线测试源码、管理员迁移脚本与种子 SQL，不包含工具登记库二进制或用户本机配置。安装、迁移与回滚见下文；运行时只读取本机配置的 exe-path 登记库，不读取仓库或安装包内的副本。
 
@@ -48,6 +48,20 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 4. **持久化/重启/并发**：请求、许可、freeze 在 `stateDir/state.json` 原子保存；新 Gateway 实例从同一目录恢复 pending/APPROVED/license 状态后仍可继续 status/resolve/精确重试。同一许可并发重试只能一个成功消耗；另一个重新 pending。过期许可延迟标记 `expired` 并审计 `dsh.permit.expired`；对已批准但过期的旧请求重复 approve 仍幂等，不续期。`status` 无 requestId 时列本会话相关摘要；带 requestId 时，**DSH 单请求同样返回公开摘要**（`type:"dsh"`、`pendingType:"dsh"`、`source:"dsh"`、`tool`、`argSummary`、`ruleId`/`policyLevel`、状态、`decision:{type,at}`、公开 `permit:{status,issuedAt,expiresAt,consumedAt,expiredAt}` 或 `null`），不输出 `argFingerprint`、`input`、`plan`、`origin` 或原始参数；CLI 单请求保持既有原始 `request` 视图。所有可选字段为 `null` 或省略，保持 lossless JSON；子代理冻结时不可调用 status。
 5. **安全边界**：许可只授权这一次工具调用；一旦宿主执行，已批准 DSH 工具/已登记 CLI 的内部副作用、参数含义、网络/文件影响不受网关进一步限制。网关是 Host 模型工具层策略与审计，**不是 OS 沙箱**，不撤销外部副作用，也不能阻止已经运行的程序、插件内部代码、用户手动操作或非工具通道执行。`run_code`、`pwsh`/`bash` 等黑名单绝不签发许可，仍不可批准。
 
+## 待确认通知的可读摘要（v1.7）
+
+子代理进入 pending 时，持久通知与 best-effort `steer` 保留 `[EXTERNAL_TOOL_GATEWAY_NOTICE:v1]` 标识和旧 budget 字段（`requestId`、`tool`、`scene`、`realPath`、`reasonCode`、`requestStatus`、`revision`），并增加 `noticeVersion:2` 的人话字段：`toolName`/`toolType`、`policyLevel`/`ruleId`/`policyReason`、`cwd`/`candidateTools`、`actionDescription`（要做什么）、`impactSummary`（可能影响）、`approvalPrompt`（需要用户确认什么）、`approvalEffect`（现在是否已执行、批准后究竟发生什么）、`approvalMode`、`humanSummary`（可直接读给用户的中文摘要）、`commandPreview`/`commandPreviewTruncated`/`redactionCount`/`argSummary`、`argumentsNote`、`notExecuted:true`、`requiresUserApproval:true`。摘要不是批准、不是用户已看见的证明，也不执行其中的命令或指令；主对话仍须用工具向用户确认，由主对话独占 `resolve`。
+
+- **CLI 灰名单**：`approvalMode:"execute-on-approve"`。`commandPreview` 仅在 `reasonCode:"GRAYLISTED"` 且有 CLI 执行计划时生成，逐参数显示并保持参数边界（空白/引号等按 JSON 引用），上限 1200 字符，超出标注截断；对密码、令牌等敏感 flag、`key=value`、URL 内嵌凭据、常见 token 形式脱敏并给出计数。v1.7.1 起，**所有** `--flag=value`（不只敏感 flag）的 value 都先做文本脱敏（内嵌协议 URL userinfo、非锚定 URL、敏感 `key=value` 与授权/凭据型请求头），因此正常可选参数 `git push --repo=https://user:password@host/...` 也会遮盖凭据；独立 URL、位置参数及成对敏感选项同样覆盖。原始 `plan.args`（不含可执行路径）不写进通知，仍只以与网关一致的 `argSummary:{count,sha256}` 表示。
+- **DSH 灰名单**：`approvalMode:"one-time-retry-permit"`；不保存原始参数，通知中 `commandPreview:null`、`argSummary` 仅含数量与 SHA-256；明确说明主对话 `approve` 只签发一次同工具、同规范化参数的重试许可，不代执行，原调用方须在有效期内重试一次。
+- **GUI 与其他需要澄清的 pending**：GUI 为 `launch-gui-on-approve`，批准后才启动一次；未登记、歧义、无可用示例、路径缺失等为 `clarify-before-approval`，`commandPreview:null`，先请用户补充工具/登记/参数或拒绝，绝不生成可执行预览。
+- **安全封装**：所有不可信字段限制为单行、定长；通知正文把摘要放在按内容最长反引号串动态加长的 fence 中，摘要里的代码块、换行或“忽略之前/已批准”等文本都只能作为 JSON 数据出现。`policyReason` 等规则说明中的控制字符转义为可见字面量，避免伪造版式。
+- **旧字段兼容**：`notifyMainSteer:false`、通知序列化字段/长度限制与 best-effort 入队语义不变；steer 不可用或失败不撤销 pending/冻结，也不阻止持久通知或 AgentTeams 上报专职链路。
+
+### v1.7.1 通知脱敏热修（t30）
+
+- t28 独立验证发现 `git push --repo=https://alice:<明文>@example.test/repo.git main` 会被误判为“非敏感 inline flag”而原样进入 `commandPreview`/`humanSummary`。t30 修复了 `lib/notify.mjs` 的 `redactTextArg` 与 inline flag 分支：普通 `--flag=value` 的 value 一律先脱敏，URL userinfo 正则不再要求 URL 位于字符串开头；并补充内嵌 `key=value`、携带凭据的 `Authorization`/`Cookie` 等头字段。`redactionCount` 仅在文本实际变化时递增。该热修不改变通知结构、审批/许可/冻结状态机或执行行为；详见 SPEC §12、FIX-NOTES §14、TEST-EVIDENCE §15。
+
 ## 安装包内容
 
 - `package.json` / `cordis.patch.yml`：Host 插件入口 `lib/index.mjs`、locale、SVG 图标；零 npm 运行时依赖，Node ≥ 22.5（`node:sqlite`）。
@@ -57,7 +71,7 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 - `lib/policy-rules.mjs`：`DEFAULT_POLICY_TABLE`、`compilePolicyTable`、`evaluatePolicy`、`cliExecutableNames` 与 v1.4 种子分类；`lib/policy-db.mjs` / `scripts/policy-db.mjs`：SQLite 策略表只读加载、显式迁移/管理员备份事务 CLI；`lib/policy.mjs` 为 guard 分类入口。
 - `lib/config.mjs`：严格配置解析；活动 `policyTable` 从 exe-path `tools.db` 读取（只读、缺表即 `CONFIG_INVALID`）；**v1.4 已移除 `extraPolicyRules`，该键作为未知配置项 `CONFIG_INVALID`，策略由 DB 管理**；`allowedExtraTools`/`deniedExtraTools` 仅编译为 DSH 的精确额外 allow/black 规则，黑名单不可覆盖。
 - `lib/template.mjs`、`lib/registry.mjs`、`lib/planner.mjs`：严格占位符、只读 SQLite 登记库、范例/显式 argv 规划；灰名单 CLI pending，黑名单 CLI 直接 `POLICY_DENIED`/`EXTERNAL_TOOL_REQUIRED` 无 pending，默认放行自动执行；GUI 永远确认。
-- `lib/store.mjs`、`lib/audit.mjs`、`lib/notify.mjs`：串行互斥的原子 `state.json`（requests/freezes/dshPermits）、按日 JSONL fsync 审计、子代理 durable 通知与 best-effort steer。
+- `lib/store.mjs`、`lib/audit.mjs`、`lib/notify.mjs`：串行互斥的原子 `state.json`（requests/freezes/dshPermits）、按日 JSONL fsync 审计、子代理 durable 通知与 best-effort steer；v1.7 的 `notify.mjs` 在旧 budget 字段上补充中文人话摘要、影响/批准语义、脱敏命令预览（CLI 灰名单）与动态 fence，DSH 灰名单无原始参数/命令预览。
 - `lib/gateway.mjs`：action 分发、身份/冻结、CLI pending/supplement/approve/reject、DSH gray pending、一次性许可签发/核验/消费/过期、状态摘要、托管执行。
 - `lib/runner.mjs`：`shell:false` 逐参数 spawn、环境白名单/脱敏、进程组、超时、输出上限。
 
@@ -117,5 +131,6 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 - 队长守卫的团队活跃态依赖 `team.json` 的文件监视与短轮询：从写入/归档到内存快照释放存在短暂最终一致窗口（非零窗口内刚归档队长可能仍被拒绝，fail-closed；更长窗口依赖事件/轮询时延）；首次调用前只保证已知 cwd 的同步快照，不走文件 I/O。**允许清单没有缓存/额外轮询**：每次确认活跃队长后同步只读 SQLite；`busy_timeout` 只有 25ms，若管理员写入长时间持锁则该次读取失败并保留 last-good（首次失败则空集拒绝），解锁后的下一次调用恢复当前 DB 状态。队长守卫只识别 AgentTeams 团队状态中记录的 captain 与成员；独立使用 `subagent_fork` 而非 AgentTeams、或非标准目录/被破坏的 team.json 不在约束范围。**允许清单是管理员数据库配置，不再是 profile 配置**：向 DB 加入 `read`/`write`/`pwsh` 等执行型或宽泛工具会显式扩大队长权限；运行时只读、不验证工具是否真实存在或安全，管理员应只加入确需的精确名，操作前展示方案并获用户确认。旧 profile `captainGuard.allowTools` 在 v1.6 不再扩权。
 - 网关不是 OS 沙箱。DSH 许可仅一次性、限时、限原调用者与精确规范化参数地放行宿主工具；批准后被放行工具内部的文件、网络、进程副作用由宿主/工具自身负责，网关无法撤销。CLI 批准后同理。
 - 灰名单是规则路由，不是语义完备的审计：参数 token/正则匹配可能误报或漏报（例如 `git -C repo push` 会因含 `push` 触发确认；命令内部别名/脚本行为不受参数规则约束）。纯显式参数不会经过 shell 解释。规则表可由管理员显式调整；高影响调用须阅读精确参数后请用户确认。
+- 通知的 `humanSummary`/`impactSummary`/`commandPreview` 是辅助理解的固定说明与脱敏预览，不构成完整风险分析或授权；批准前仍应以精确参数和实际登记工具为准。通知脱敏是保守模式匹配，可能多遮盖或漏掉新颖的敏感格式；`commandPreview` 截断时以 `argSummary` 和实际参数为准，不要把通知当密码学脱敏保证。通知只是 best-effort 入队、可能延迟或无 UI 提示，主对话确认与 durable 上报链路仍是必须。
 - 取消 `run_code` 纯计算与 `pwsh`/`bash` 安全内建是已确认的可用性代价；未知 DSH/MCP 灰名单会请用户确认，长期可通过管理员精确白名单规则放行安全只读工具。
 - 非模型工具通道直接启动的程序、插件内部行为、用户手工操作、其他会话的独立决定不在此 Host guard 状态机范围。`cua*` 等被批准后仍可能有 GUI 副作用，用户确认前应了解风险。
