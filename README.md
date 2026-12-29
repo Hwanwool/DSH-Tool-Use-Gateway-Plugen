@@ -2,7 +2,7 @@
 
 ## 许可证
 
-本项目采用 **MIT + No Capture License (MITNC-1.1)**，SPDX 标识符为 `LicenseRef-MITNC-1.1`，完整条款见 [LICENSE](LICENSE)。许可证原文及说明来源：[the-shop/mitnc](https://github.com/the-shop/mitnc)。该许可证属于 **Source-Available**，带有额外的使用范围限制，**不是 OSI 认可的开源许可证**（Not OSI Open Source）。本段仅为简要标识，不构成法律意见；具体权利与义务以 [LICENSE](LICENSE) 原文为准。
+本项目采用 **MIT + NO CLAUDE License (MITNC-1.0)**（上游历史冻结版），SPDX 标识符为 `LicenseRef-MITNC-1.0`，完整条款见 [LICENSE](LICENSE)。许可证原文及说明来源：[the-shop/mitnc v1.0 发布页](https://github.com/the-shop/mitnc/releases/tag/v1.0)、[上游固定原文（提交 5230ebdd3ca877695d18482a0c079fd1074df595）](https://github.com/the-shop/mitnc/blob/5230ebdd3ca877695d18482a0c079fd1074df595/LICENSE) 与 [官方应用说明](https://github.com/the-shop/mitnc/blob/5230ebdd3ca877695d18482a0c079fd1074df595/README.md)。该许可证采用 MIT 风格条款，向非排除方授予使用、修改、分发等权利，并针对 **Anthropic, PBC 及其关联方、代表和由其运营的相关系统等排除方**保留一切权利；这里的 “NC” 指 **NO CLAUDE**，不是 NonCommercial，也不是无差别普通 MIT。该许可证属于 **Source-Available**，**不是 OSI 认可的开源许可证**（Not OSI Open Source）。本段仅为简要标识，不构成法律意见；具体权利与义务以 [LICENSE](LICENSE) 原文为准。
 
 自包含的 DSH Host bundle：把已登记外部程序和下载收口到唯一模型工具 `external_tool`，并对绕过网关的 Host 工具调用执行声明式三档策略。当前版本为 **v1.7.1（v1.7 + t30 脱敏热修）**：在 v1.6 数据库队长允许清单、Host 级 Captain Tool Guard、三档策略、DSH 灰名单 pending/一次性许可、管理员数据库真源与 `run_code` 无条件拒绝之上，补齐待确认通知的人话摘要、影响与批准语义、脱敏命令预览和动态 JSON fence，并修复内嵌在普通 `--flag=value`、URL、查询参数或凭据头中的敏感值未脱敏的问题。
 
@@ -115,7 +115,7 @@ Host-only、在 `tools.guard` 与 `tools/pre-execute` 两个共享入口的最�
 2. **先迁移策略表。** `node scripts/policy-db.mjs migrate --db <绝对 tools.db 路径>`：仅在需要时创建 `policy_meta`/`policy_rules` 并写入 v1.4 策略种子；运行时依赖它们，缺失会 fail-closed。
 3. **按表补齐 v1.6 新表。** `node scripts/install-tools-db.mjs --db <绝对 tools.db 路径> [--backup-dir <绝对备份目录>]`。脚本先要求上述登记表和策略表已存在，再分别判断 `captain_guard_allow_tools` 与 `network_locations`：**已存在的表不动**（不比较、不补行、不合并、不覆盖、不重建、不因该表备份）；**只有缺失的表才建表并写种子**。所有缺表操作先以 `VACUUM INTO` 生成一致备份（默认在数据库旁，可用 `--backup-dir`），再在同一个 `BEGIN IMMEDIATE` 事务中执行；任一步失败回滚并使命令失败。全部表已存在时不写库、不再备份，仅报告原表行数。脚本不回显也不运行登记记录里的命令文本。
    - `scripts/sql/captain_guard_allow_tools.sql`：v1.6 的 19 项初始允许清单（14 个 AgentTeams 工具 + `ask_user_question`、`present`、`todo_write`、`skill` + 用户确认的 `external_tool`）。空表是合法的空授权集；管理员后续删行后重跑脚本也不会回填。日常维护仍可用 `scripts/policy-db.mjs` 的 `captain-*` 命令。
-   - `scripts/sql/network_locations.sql`：`network_locations` 表与 `mitnc-license` 登记（MITNC-1.1 许可证来源、别名、用途及只作参考文本保存的用法原文）。用法原文不是安装程序执行的命令。
+   - `scripts/sql/network_locations.sql`：`network_locations` 表与 `mitnc-license` 登记（MIT + NO CLAUDE License (MITNC-1.0) 的 v1.0 固定来源、别名、用途及只作参考文本保存的用法原文，固定上游提交 `5230ebdd3ca877695d18482a0c079fd1074df595`）。用法原文不是安装程序执行的命令。
    - 两个 SQL 文件由 `install-tools-db.mjs` 读取并包裹在事务内；不要手工把种子 SQL 直接灌入已有表，那可能触发主键冲突或违背“已有表不动”的语义。
 4. **安装并加载 bundle。** 通过 DSH 的插件管理界面/官方插件管理工具，从本包目录安装或更新并启用 `dsh-external-tool-gateway`。管理员修改 bundles 后按界面提示重启或重新加载应用；旧运行实例不会因为文件改变而自动采用新代码。
 5. **核对。** 检查脚本 JSON 的 `created`/`existing`/`backup` 与 `integrityCheck:"ok"`；可用 `node scripts/policy-db.mjs list --db <绝对路径>`、`captain-list --db <绝对路径>` 复核策略/允许清单。仓库检出中的离线测试为 `npm test`（发布包不含 `test/` 与内部文档）；测试只用临时目录/临时数据库；真实数据库迁移后仍应以只读检查和目标库备份为准。

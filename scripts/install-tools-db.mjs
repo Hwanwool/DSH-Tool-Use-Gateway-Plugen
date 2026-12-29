@@ -129,7 +129,7 @@ export function installGatewayTables(dbPath, { backupDir = undefined, now = () =
         }
         if (target.table === "network_locations") {
           const network = db.prepare("SELECT name, url, purpose, usage FROM network_locations WHERE name = 'mitnc-license'").get();
-          check(network?.url === "https://github.com/the-shop/mitnc" && String(network.purpose).length > 0 && String(network.usage).length > 0, "network_locations 种子缺少有效的 mitnc-license 条目");
+          check(network?.url === "https://github.com/the-shop/mitnc/blob/5230ebdd3ca877695d18482a0c079fd1074df595/LICENSE" && String(network.purpose).length > 0 && String(network.usage).length > 0, "network_locations 种子缺少有效的 mitnc-license 条目");
         }
         created[target.table] = count;
       }
