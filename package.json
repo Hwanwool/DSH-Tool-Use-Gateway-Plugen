@@ -1,0 +1,21 @@
+{
+  "name": "dsh-external-tool-gateway",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Policy gateway for registered local external tools, downloads, and human approval",
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "lib/index.mjs",
+  "exports": {
+    ".": "./lib/index.mjs",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["lib", "scripts", "locale/*.json", "docs", "README.md", "cordis.patch.yml", "icon.svg", "test"],
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=22.5" },
+  "scripts": { "test": "node --test test/*.test.mjs", "policy:db": "node scripts/policy-db.mjs" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

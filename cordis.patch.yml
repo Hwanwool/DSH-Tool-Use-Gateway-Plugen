@@ -1,0 +1,4 @@
+# The bundle is self-contained: this entry is its Host plugin.
+- insert:
+    - id: external-tool-gateway
+      name: dsh-external-tool-gateway

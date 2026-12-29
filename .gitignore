@@ -1,0 +1,16 @@
+# Public source bundle: ignore local/internal material by default and admit
+# only the release whitelist below. test/, docs/, state, logs, dependencies,
+# build output, local paths and temporary files are never publishable.
+*
+!/.gitignore
+!/package.json
+!/README.md
+!/LICENSE
+!/cordis.patch.yml
+!/icon.svg
+!/lib/
+!/lib/*.mjs
+!/locale/
+!/locale/*.json
+!/scripts/
+!/scripts/*.mjs
